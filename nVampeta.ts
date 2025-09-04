@@ -1,11 +1,7 @@
-// nVampeta 2.0 - Versão com TypeScript
+// nVampeta 3.0 - Versão de Alta Performance com IntersectionObserver e MutationObserver
 (function () {
 
     const nVampeta = {
-        nVampetaBackgrounds: [
-            'http://www.away.com.br/nvampeta/bg1.png'
-        ] as string[],
-
         nVampetaImgs: [
             'https://i.imgur.com/meT1G7T.jpg', 'https://i.imgur.com/scpspdR.jpg',
             'https://i.imgur.com/097JazL.jpg', 'https://i.imgur.com/8CzMjuC.jpg',
@@ -26,66 +22,108 @@
             'https://i.imgur.com/4Jh46kV.jpg'
         ] as string[],
 
-        handleImages: function (lstImgs: string[], time: number): void {
-            document.querySelectorAll<HTMLImageElement>('img').forEach(item => {
-                if (!lstImgs.includes(item.src)) {
-                    const h = item.height;
-                    const w = item.width;
+        // Armazena as imagens que já foram processadas para evitar repetições
+        processedImages: new WeakSet<HTMLImageElement>(),
 
-                    const replaceImage = (imgElement: HTMLImageElement) => {
-                        const randomImg = lstImgs[Math.floor(Math.random() * lstImgs.length)];
-                        imgElement.src = randomImg;
-                        if (w > 0) imgElement.style.width = w + 'px';
-                        if (h > 0) imgElement.style.height = h + 'px';
-                    };
-
-                    if (h > 0 && w > 0) {
-                        replaceImage(item);
-                    } else {
-                        item.addEventListener('load', () => {
-                            if (!lstImgs.includes(item.src)) {
-                                replaceImage(item);
-                            }
-                        }, { once: true });
-                    }
-                }
-            });
-
-            if (time > 0) {
-                setTimeout(() => this.handleImages(lstImgs, time), time);
+        /**
+         * Substitui uma imagem específica pela do Vampeta, mantendo as dimensões.
+         * @param imageElement A imagem a ser substituída.
+         */
+        replaceImage: function(imageElement: HTMLImageElement): void {
+            // Se a imagem já foi trocada, não faz nada.
+            if (this.nVampetaImgs.includes(imageElement.src)) {
+                return;
             }
+
+            const w = imageElement.width;
+            const h = imageElement.height;
+            const randomImg = this.nVampetaImgs[Math.floor(Math.random() * this.nVampetaImgs.length)];
+
+            imageElement.src = randomImg;
+            if (w > 0) imageElement.style.width = `${w}px`;
+            if (h > 0) imageElement.style.height = `${h}px`;
+
+            // Marca a imagem como processada
+            this.processedImages.add(imageElement);
         },
 
-        handleLogo: function (bgImgs: string[]): void {
-            const selectors = [
-                '[class*=logo]', '[class*=header]', '[id*=header]', '[id*=logo]',
-                '[class*=logo] span', '[class*=header] span', '[id*=header] span',
-                '[class*=logo] h1', '[class*=header] h1', '[id*=header] h1',
-                '[class*=logo] a', '[class*=header] a', '[id*=header] a'
-            ];
+        /**
+         * Configura o IntersectionObserver para substituir imagens de forma "preguiçosa" (lazy).
+         */
+        initLazyLoadObserver: function(): IntersectionObserver {
+            const observerOptions = {
+                root: null, // Observa a viewport
+                rootMargin: '0px 0px 200px 0px', // Carrega a imagem 200px antes de ela entrar na tela
+                threshold: 0.01
+            };
 
-            document.querySelectorAll<HTMLElement>(selectors.join(',')).forEach(item => {
-                const backgroundImg = window.getComputedStyle(item).backgroundImage;
-                if (backgroundImg && backgroundImg !== 'none' && !bgImgs.some(bg => backgroundImg.includes(bg))) {
-                    const randomBg = bgImgs[Math.floor(Math.random() * bgImgs.length)];
-                    item.style.backgroundImage = `url(${randomBg})`;
-                    item.style.backgroundPosition = '0 0';
-                    item.style.backgroundRepeat = 'no-repeat';
-                    item.style.backgroundSize = 'contain';
-                }
+            const intersectionObserver = new IntersectionObserver((entries, observer) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        const image = entry.target as HTMLImageElement;
+                        this.replaceImage(image);
+                        // Para de observar a imagem depois que ela foi trocada
+                        observer.unobserve(image);
+                    }
+                });
+            }, observerOptions);
+
+            return intersectionObserver;
+        },
+
+        /**
+         * Inicia o MutationObserver para observar novas imagens adicionadas à página.
+         * @param lazyLoadObserver A instância do IntersectionObserver para aplicar às novas imagens.
+         */
+        initMutationObserver: function(lazyLoadObserver: IntersectionObserver): void {
+            const mutationObserver = new MutationObserver(mutations => {
+                mutations.forEach(mutation => {
+                    mutation.addedNodes.forEach(node => {
+                        // Verifica se o nó adicionado é um elemento
+                        if (node.nodeType === 1) {
+                            const element = node as HTMLElement;
+                            // Procura por imagens dentro do nó adicionado
+                            element.querySelectorAll<HTMLImageElement>('img').forEach(img => {
+                                if (!this.processedImages.has(img)) {
+                                    lazyLoadObserver.observe(img);
+                                }
+                            });
+                        }
+                    });
+                });
+            });
+
+            // Começa a observar o corpo do documento por mudanças
+            mutationObserver.observe(document.body, {
+                childList: true,
+                subtree: true
             });
         }
     };
 
+    /**
+     * Função principal que inicia todos os observadores.
+     */
     function run(): void {
-        nVampeta.handleImages(nVampeta.nVampetaImgs, 3000);
-        nVampeta.handleLogo(nVampeta.nVampetaBackgrounds);
+        if (!document.body) {
+            // Se o body ainda não existe, espera um pouco
+            window.addEventListener('DOMContentLoaded', run);
+            return;
+        }
+
+        const lazyLoadObserver = nVampeta.initLazyLoadObserver();
+
+        // Aplica o lazy loading às imagens que já existem na página
+        document.querySelectorAll<HTMLImageElement>('img').forEach(img => {
+            if (!nVampeta.processedImages.has(img)) {
+                lazyLoadObserver.observe(img);
+            }
+        });
+
+        // Inicia o observador de mutações para pegar novas imagens
+        nVampeta.initMutationObserver(lazyLoadObserver);
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', run);
-    } else {
-        run();
-    }
+    run();
 
 })();
